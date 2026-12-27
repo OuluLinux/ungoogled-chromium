@@ -1,0 +1,65 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Maintenance server: loopback TCP server exposing per-tab DOM read/subscribe and
+# simple input automation to the browser owner's local tooling. Additive and
+# unwired: nothing references this target yet; the fork owner adds
+#   deps += [ "//chrome/browser/maintenance" ]
+# at the startup-wiring location documented in README.md ("Deferred wiring
+# plan") after the current build finishes.
+source_set("maintenance") {
+  sources = [
+    "maintenance_config.h",
+    "maintenance_controller.cc",
+    "maintenance_controller.h",
+    "maintenance_dom_agent.cc",
+    "maintenance_dom_agent.h",
+    "maintenance_input.cc",
+    "maintenance_input.h",
+    "maintenance_server.cc",
+    "maintenance_server.h",
+    "maintenance_session.cc",
+    "maintenance_session.h",
+  ]
+
+  deps = [
+    # base::Value/JSONReader/WriteJson, WeakPtr, ScopedObservation, timers.
+    "//base",
+
+    # BrowserWindowInterface + GlobalBrowserCollection/BrowserCollection
+    # headers (chrome/browser/ui/browser_window/public/*.h).
+    "//chrome/browser/ui/browser_window",
+
+    # Implementation of GlobalBrowserCollection (global_browser_collection.cc).
+    "//chrome/browser/ui/browser_window/internal",
+
+    # TabStripModel header (tab_strip_model.h) and implementation
+    # (count()/GetWebContentsAt() live in tab_strip_model.cc). Both targets
+    # exist under chrome/browser/ui/tabs/BUILD.gn inside if (!is_android).
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:tab_strip_impl",
+
+    # input::NativeWebKeyboardEvent (components/input/native_web_keyboard_event.h).
+    "//components/input",
+
+    # content::WebContents / RenderFrameHost / RenderWidgetHost /
+    # NavigationController public API.
+    "//content/public/browser",
+
+    # net::TCPServerSocket / net::StreamSocket / traffic annotations.
+    "//net",
+
+    # blink::WebMouseEvent / WebKeyboardEvent / WebInputEvent.
+    "//third_party/blink/public/common:headers",
+
+    # ui::DomCode / ui::DomKey (ui/events/keycodes/dom/dom_code.h, dom_key.h).
+    "//ui/events",
+
+    # gfx::PointF used by WebMouseEvent construction.
+    "//ui/gfx/geometry",
+
+    # GURL for navigate.
+    "//url",
+  ]
+}

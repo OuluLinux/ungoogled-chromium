@@ -1,0 +1,100 @@
+diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
+--- a/chrome/common/chrome_switches.h
++++ b/chrome/common/chrome_switches.h
+@@ -866,6 +866,11 @@
+ // Sets the market URL for Chrome for use in testing.
+ inline constexpr char kMarketUrlForTesting[] = "market-url-for-testing";
+ 
++// OuluLinux additive: maintenance server loopback endpoint (see
++// //chrome/browser/maintenance). Both switches are inert unless passed.
++inline constexpr char kMaintenancePort[] = "maintenance-port";
++inline constexpr char kMaintenanceToken[] = "maintenance-token";
++
+ // Force enable user agent overrides to request desktop sites in Clank.
+ inline constexpr char kRequestDesktopSites[] = "request-desktop-sites";
+ 
+diff --git a/chrome/browser/chrome_browser_main.h b/chrome/browser/chrome_browser_main.h
+--- a/chrome/browser/chrome_browser_main.h
++++ b/chrome/browser/chrome_browser_main.h
+@@ -40,6 +40,13 @@
+ 
+ namespace base {
+ class CommandLine;
++
++// OuluLinux additive: maintenance server, started at most once.
++namespace chrome {
++namespace maintenance {
++class MaintenanceServer;
++}  // namespace maintenance
++}  // namespace chrome
+ class RunLoop;
+ }  // namespace base
+ 
+@@ -162,6 +169,10 @@
+   // `is_initial_profile` value.
+   void CallPostProfileInit(Profile* profile);
+ 
++  // OuluLinux additive: owns the maintenance server when enabled at runtime
++  // via --maintenance-port / --maintenance-token. Null otherwise.
++  std::unique_ptr<chrome::maintenance::MaintenanceServer> maintenance_server_;
++
+   // Members initialized on construction ---------------------------------------
+   const bool is_integration_test_;
+   const raw_ptr<StartupData> startup_data_;
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/chrome_browser_main.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/maintenance/maintenance_config.h"
++#include "chrome/browser/maintenance/maintenance_server.h"
+ 
+ #include <memory>
+ #include <string>
+@@ -1642,7 +1645,31 @@
+ void ChromeBrowserMainParts::PostProfileInit(Profile* profile,
+                                              bool is_initial_profile) {
+   if (is_initial_profile) {
+-    TRACE_EVENT0("startup", "ChromeBrowserMainParts::PostProfileInit");
++    // OuluLinux additive: start the maintenance server once, opt-in via
++  // --maintenance-port / --maintenance-token. Without the port switch the
++  // server is never constructed; with it, bind failures are logged, never
++  // fatal. See //chrome/browser/maintenance for protocol and security notes.
++  if (is_initial_profile && !maintenance_server_) {
++    int port = chrome::maintenance::MaintenanceConfig{}.port;
++    std::string token = chrome::maintenance::MaintenanceConfig{}.token;
++    const auto& cmd = *base::CommandLine::ForCurrentProcess();
++    if (cmd.HasSwitch(switches::kMaintenancePort))
++      base::StringToInt(cmd.GetSwitchValueASCII(switches::kMaintenancePort),
++                        &port);
++    if (cmd.HasSwitch(switches::kMaintenanceToken))
++      token = cmd.GetSwitchValueASCII(switches::kMaintenanceToken);
++    chrome::maintenance::MaintenanceConfig config;
++    config.port = port;
++    config.token = std::move(token);
++    maintenance_server_ =
++        std::make_unique<chrome::maintenance::MaintenanceServer>(
++            std::move(config));
++    if (!maintenance_server_->Start())
++      LOG(WARNING) << "Maintenance server: failed to listen on port "
++                   << port;
++  }
++
++  TRACE_EVENT0("startup", "ChromeBrowserMainParts::PostProfileInit");
+   }
+ 
+   for (auto& chrome_extra_part : chrome_extra_parts_) {
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1076,6 +1076,7 @@
+     ":icon_manager",
+     ":intranet_redirect_detector",
+     ":main_extra_parts",
++    "//chrome/browser/maintenance",
+     ":memory_details",
+     ":net_benchmarking",
+     ":platform_util_internal",
